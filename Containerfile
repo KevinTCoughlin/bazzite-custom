@@ -1,4 +1,4 @@
-FROM ghcr.io/ublue-os/bazzite-dx:stable@sha256:c61f3499be1fa03c2351332907cfde9500a2baaf77e714da3c168a49d33e8a08
+FROM ghcr.io/ublue-os/bazzite-dx:stable@sha256:967ae94875172cbdb21b17f85142713dce383b19038147ea1a1effcf940df6f6
 
 ARG IMAGE_REVISION=unknown
 ARG NEXTDNS_VERSION=1.47.3
