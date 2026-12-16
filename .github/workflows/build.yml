@@ -34,7 +34,7 @@ jobs:
 
       - name: Run static validation
         run: |
-          shellcheck tests/validate.sh
+          shellcheck --enable=all tests/validate.sh
           ./tests/validate.sh
 
       - name: Prepare image metadata
@@ -73,6 +73,16 @@ jobs:
           podman run --rm --entrypoint /usr/bin/nextdns "${LOCAL_IMAGE}" version
           podman run --rm --entrypoint /usr/bin/systemd-analyze "${LOCAL_IMAGE}" \
             verify /usr/lib/systemd/system/nextdns.service
+          # The NextDNS %post runs `nextdns install`, which writes a SysV script
+          # and rc links during the build. List what it left and fail on any
+          # link that no longer resolves once the script is removed.
+          podman run --rm --entrypoint /usr/bin/sh "${LOCAL_IMAGE}" -c '
+            set -eu
+            find /etc /usr/lib/systemd -name "*nextdns*" -exec ls -ld {} +
+            test ! -e /etc/init.d/nextdns
+            dangling="$(find /etc -name "*nextdns*" -xtype l)"
+            test -z "${dangling}" || { echo "Dangling NextDNS links: ${dangling}" >&2; exit 1; }
+          '
 
   publish:
     if: github.event_name != 'pull_request'
@@ -92,7 +102,7 @@ jobs:
 
       - name: Run static validation
         run: |
-          shellcheck tests/validate.sh
+          shellcheck --enable=all tests/validate.sh
           ./tests/validate.sh
 
       - name: Prepare image metadata
@@ -135,6 +145,16 @@ jobs:
           podman run --rm --entrypoint /usr/bin/nextdns "${LOCAL_IMAGE}" version
           podman run --rm --entrypoint /usr/bin/systemd-analyze "${LOCAL_IMAGE}" \
             verify /usr/lib/systemd/system/nextdns.service
+          # The NextDNS %post runs `nextdns install`, which writes a SysV script
+          # and rc links during the build. List what it left and fail on any
+          # link that no longer resolves once the script is removed.
+          podman run --rm --entrypoint /usr/bin/sh "${LOCAL_IMAGE}" -c '
+            set -eu
+            find /etc /usr/lib/systemd -name "*nextdns*" -exec ls -ld {} +
+            test ! -e /etc/init.d/nextdns
+            dangling="$(find /etc -name "*nextdns*" -xtype l)"
+            test -z "${dangling}" || { echo "Dangling NextDNS links: ${dangling}" >&2; exit 1; }
+          '
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
