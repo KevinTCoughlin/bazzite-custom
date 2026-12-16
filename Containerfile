@@ -24,7 +24,7 @@ COPY systemd/nextdns.service /usr/lib/systemd/system/nextdns.service
 # rpm-ostree override and install fail during the container build. This matches
 # the Universal Blue image-template, which customizes images with dnf5.
 RUN set -eu \
-    && curl --fail --location --retry 3 \
+    && curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' \
       --output /nextdns.rpm \
       "https://github.com/nextdns/nextdns/releases/download/v${NEXTDNS_VERSION}/nextdns_${NEXTDNS_VERSION}_linux_amd64.rpm" \
     && test "$(sha256sum /nextdns.rpm)" = "${NEXTDNS_SHA256}  /nextdns.rpm" \
@@ -45,7 +45,9 @@ RUN set -eu \
     && rpm -q wezterm wezterm-common wezterm-gui wezterm-mux-server \
     && rm --force /nextdns.rpm \
     && dnf5 clean all \
-    && rm --force /var/log/dnf5.log /var/log/dnf5.log.*
+    && rm --force /var/log/dnf5.log /var/log/dnf5.log.* \
+    && rm --recursive --force \
+      /run/dnf /var/cache/ldconfig/aux-cache /var/cache/libdnf5 /var/lib/dnf/repos
 
 RUN rm --force /etc/init.d/nextdns \
     && chmod 0644 \
@@ -54,4 +56,6 @@ RUN rm --force /etc/init.d/nextdns \
       /usr/lib/systemd/system/nextdns.service
 
 # Verify the final bootc image, matching the Universal Blue image-template.
+# The dnf5 state removed above is what lint flagged as untracked /run and /var
+# content. bootc does not update /var from new images, and /run is a tmpfs.
 RUN bootc container lint

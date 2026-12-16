@@ -22,19 +22,50 @@ grep -Fq 'wezterm_packages="wezterm wezterm-common wezterm-gui wezterm-mux-serve
   Containerfile \
   || fail "the WezTerm subpackages must be layered as one consistent set"
 
-grep -Fq 'skip_if_unavailable=False' repos/wezterm-nightly.repo \
+# Whole-line matches: a substring check would accept repo_gpgcheck=1 or a
+# comment while gpgcheck itself is off.
+grep -Fxq 'skip_if_unavailable=False' repos/wezterm-nightly.repo \
   || fail "the WezTerm repository must fail closed"
-grep -Fq 'gpgcheck=1' repos/wezterm-nightly.repo \
+grep -Fxq 'gpgcheck=1' repos/wezterm-nightly.repo \
   || fail "WezTerm RPM signature checking must remain enabled"
-grep -Fq 'gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-wezterm-nightly' repos/wezterm-nightly.repo \
+grep -Fxq 'gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-wezterm-nightly' repos/wezterm-nightly.repo \
   || fail "the WezTerm key must be vendored"
 
-fingerprint="$(
-  gpg --show-keys --with-colons repos/keys/RPM-GPG-KEY-wezterm-nightly 2>/dev/null \
-    | awk -F: '$1 == "fpr" { print $10; exit }'
+# Every section of every repo file sets gpgcheck=1 and nothing else. dnf reads
+# keys case-insensitively and accepts False, no and off as well as 0.
+repo_gpg_problems="$(
+  awk '
+    function finish() {
+      if (section != "" && !checked) { print FILENAME ": " section ": no gpgcheck=1" }
+    }
+    FNR == 1 { finish(); section = ""; checked = 0 }
+    /^[[:space:]]*\[/ { finish(); section = $0; checked = 0; next }
+    {
+      line = tolower($0)
+      gsub(/[[:space:]]/, "", line)
+    }
+    line ~ /^gpgcheck=/ {
+      if (line == "gpgcheck=1") { checked = 1 } else { print FILENAME ":" FNR ": " $0 }
+    }
+    line ~ /^gpgkey=/ && line !~ /^gpgkey=file:\/\/\/etc\/pki\/rpm-gpg\// {
+      print FILENAME ":" FNR ": key not vendored: " $0
+    }
+    END { finish() }
+  ' repos/*.repo
 )"
-[[ "${fingerprint}" == "FD909B6288A84250AD58020FA69891C5CEA2757D" ]] \
-  || fail "the vendored WezTerm key fingerprint changed"
+if [[ -n "${repo_gpg_problems}" ]]; then
+  echo "${repo_gpg_problems}" >&2
+  fail "every repository must keep gpgcheck=1 and a vendored key"
+fi
+
+# One primary key with the reviewed fingerprint. Checking only the first one
+# would let a key appended to the file be trusted for WezTerm packages too.
+primary_fingerprints="$(
+  gpg --show-keys --with-colons repos/keys/RPM-GPG-KEY-wezterm-nightly 2>/dev/null \
+    | awk -F: '$1 == "pub" { want = 1; next } $1 == "fpr" && want { print $10; want = 0 }'
+)"
+[[ "${primary_fingerprints}" == "FD909B6288A84250AD58020FA69891C5CEA2757D" ]] \
+  || fail "the vendored WezTerm key file must hold exactly the reviewed key"
 
 # Every remote action must name a full 40-character commit SHA. Matching only
 # known-bad refs would let tags such as @v4.8.0 or other branch names through.
@@ -102,18 +133,44 @@ grep -Fq "rollback_tag=sha-\${short_sha}-run-\${GITHUB_RUN_ID}-\${GITHUB_RUN_ATT
   <<< "${publish_job}" \
   || fail "rollback tags must be unique to a commit and workflow run attempt"
 
-# The OpenPGP bypass is reserved for the checksum-pinned NextDNS RPM.
-if grep -n -- '--nogpgcheck\|--no-gpgchecks' Containerfile | grep -v '/nextdns\.rpm'; then
+# The NextDNS RPM is checked against its pinned SHA-256 before it installs.
+# These are literal Containerfile lines, ending in a line continuation.
+# shellcheck disable=SC1003,SC2016
+checksum_line="$(grep -Fnx '    && test "$(sha256sum /nextdns.rpm)" = "${NEXTDNS_SHA256}  /nextdns.rpm" \' \
+  Containerfile | cut -d: -f1 || true)"
+# shellcheck disable=SC1003
+install_line="$(grep -Fnx '    && dnf5 -y install --nogpgcheck /nextdns.rpm \' Containerfile \
+  | cut -d: -f1 || true)"
+[[ -n "${checksum_line}" && -n "${install_line}" && "${checksum_line}" -lt "${install_line}" ]] \
+  || fail "the NextDNS RPM must be checksum-verified before it is installed"
+
+# The OpenPGP bypass is reserved for that one install line. Anything else that
+# mentions gpgcheck (--setopt=gpgcheck=0, --no-gpgchecks, localpkg_gpgcheck)
+# outside a comment is rejected.
+if grep -Ein 'gpgcheck' Containerfile \
+  | grep -Ev '^[0-9]+:[[:space:]]*#' \
+  | grep -Fvx "${install_line}:    && dnf5 -y install --nogpgcheck /nextdns.rpm \\"; then
   fail "only the checksum-pinned NextDNS RPM may skip OpenPGP checks"
 fi
-if grep -Eq '^gpgcheck[[:space:]]*=[[:space:]]*(0|false|no)' repos/*.repo; then
-  fail "repository package signature checks must stay enabled"
+
+# Repositories come only from the reviewed files in repos/, never from COPR
+# enable, config-manager, ad hoc repo paths or downloaded keys.
+if grep -Ein 'copr[[:space:]]+enable|config-manager|addrepo|repofrompath|--import|yum\.repos\.d' \
+  Containerfile \
+  | grep -Ev '^[0-9]+:COPY repos/[a-z0-9-]+\.repo /etc/yum\.repos\.d/[a-z0-9-]+\.repo$' \
+  | grep -Ev '^[0-9]+:[[:space:]]+/etc/yum\.repos\.d/[a-z0-9-]+\.repo( \\)?$'; then
+  fail "repositories and keys must come from the vendored files in repos/"
 fi
 if grep -En '(curl|wget)[^|]*\|[[:space:]]*(sudo[[:space:]]+)?(ba|z|da)?sh' Containerfile; then
   fail "downloaded scripts must not be piped into a shell"
 fi
 
-grep -Fq 'ExecStart=/usr/bin/nextdns run' systemd/nextdns.service \
+grep -Fxq 'ExecStart=/usr/bin/nextdns run' systemd/nextdns.service \
   || fail "the image must provide deterministic NextDNS systemd integration"
+# Without it `nextdns run` ignores /etc/nextdns.conf and runs with no profile.
+grep -Fxq 'Environment=SERVICE_RUN_MODE=1' systemd/nextdns.service \
+  || fail "the NextDNS unit must run in service mode to read /etc/nextdns.conf"
+grep -Fxq 'Before=nss-lookup.target' systemd/nextdns.service \
+  || fail "the NextDNS resolver must start before nss-lookup.target"
 
 echo "Static validation passed"
