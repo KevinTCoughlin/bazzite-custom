@@ -74,7 +74,7 @@ Requirements: Podman, Bash, GnuPG, and ShellCheck.
 
 ```bash
 ./tests/validate.sh
-shellcheck tests/validate.sh
+shellcheck --enable=all tests/validate.sh
 
 source_date_epoch="$(git show -s --format=%ct HEAD)"
 podman build \
