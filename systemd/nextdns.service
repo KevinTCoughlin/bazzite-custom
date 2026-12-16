@@ -1,11 +1,17 @@
 [Unit]
 Description=NextDNS DNS-over-HTTPS proxy
 Documentation=https://github.com/nextdns/nextdns
-Wants=network-online.target
-After=network-online.target
+# Ordering matches the unit `nextdns install` generates: a local resolver
+# starts before name lookups and does not wait for network-online.target.
+After=network.target
+Before=nss-lookup.target
+Wants=nss-lookup.target
 
 [Service]
 Type=simple
+# Without this, `nextdns run` ignores /etc/nextdns.conf, so the profile saved
+# by `nextdns config set` is never used and the proxy runs unfiltered.
+Environment=SERVICE_RUN_MODE=1
 ExecStart=/usr/bin/nextdns run
 Restart=on-failure
 RestartSec=5s

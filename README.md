@@ -27,7 +27,8 @@ packages, runtimes, and Flatpaks remain outside this repository.
   or registry credentials.
 - A separate trusted job handles main, scheduled, and manual publishing. It
   publishes immutable `sha-<commit>-run-<run>-<attempt>` rollback tags plus the
-  rolling UTC date and `latest` tags, then attaches provenance attestations.
+  rolling UTC date and `latest` tags, checks that every tag names the same
+  digest, then attaches provenance attestations to that digest.
 
 Review base-image and NextDNS pin updates independently. A Fedora major base
 update may require a matching WezTerm build before merging.
@@ -74,7 +75,7 @@ Requirements: Podman, Bash, GnuPG, and ShellCheck.
 
 ```bash
 ./tests/validate.sh
-shellcheck --enable=all tests/validate.sh
+shellcheck --enable=all tests/*.sh
 
 source_date_epoch="$(git show -s --format=%ct HEAD)"
 podman build \
@@ -89,6 +90,11 @@ Test the result without booting it:
 ```bash
 podman run --rm --entrypoint /usr/bin/rpm bazzite-custom \
   -q gamemode kmail nextdns wezterm
+
+# Check that the shipped NextDNS unit reads /etc/nextdns.conf.
+podman run -i --rm --network=none --entrypoint /usr/bin/sh bazzite-custom \
+  -c 'cp /usr/bin/bash /tmp/systemd && exec /tmp/systemd -s' \
+  < tests/nextdns-service.sh
 ```
 
 Publishing is intentionally performed only by GitHub Actions.
@@ -105,6 +111,10 @@ sudo systemctl enable --now nextdns.service
 nextdns status
 ```
 
+`nextdns config set` only writes `/etc/nextdns.conf`. After changing the
+configuration of a running service, apply it with
+`sudo systemctl restart nextdns.service`.
+
 ## Repository layout
 
 | Path | Purpose |
@@ -113,5 +123,6 @@ nextdns status
 | `repos/` | WezTerm repository configuration and reviewed signing key |
 | `systemd/nextdns.service` | Deterministic NextDNS service integration |
 | `tests/validate.sh` | Fast supply-chain and workflow policy checks |
+| `tests/nextdns-service.sh` | Image test: the NextDNS unit reads its config |
 | `.github/workflows/build.yml` | Build, test, publish, and attest workflow |
 | `.github/dependabot.yml` | Automated base-image and Actions update proposals |

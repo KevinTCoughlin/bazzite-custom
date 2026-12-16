@@ -34,7 +34,7 @@ jobs:
 
       - name: Run static validation
         run: |
-          shellcheck --enable=all tests/validate.sh
+          shellcheck --enable=all tests/*.sh
           ./tests/validate.sh
 
       - name: Prepare image metadata
@@ -83,6 +83,12 @@ jobs:
             dangling="$(find /etc -name "*nextdns*" -xtype l)"
             test -z "${dangling}" || { echo "Dangling NextDNS links: ${dangling}" >&2; exit 1; }
           '
+          # Start NextDNS as the shipped unit does and check that it reads
+          # /etc/nextdns.conf. The bash copy named systemd stands in for PID 1,
+          # which NextDNS uses to pick its config file.
+          podman run -i --rm --network=none --entrypoint /usr/bin/sh "${LOCAL_IMAGE}" \
+            -c 'cp /usr/bin/bash /tmp/systemd && exec /tmp/systemd -s' \
+            < tests/nextdns-service.sh
 
   publish:
     if: github.event_name != 'pull_request'
@@ -102,7 +108,7 @@ jobs:
 
       - name: Run static validation
         run: |
-          shellcheck --enable=all tests/validate.sh
+          shellcheck --enable=all tests/*.sh
           ./tests/validate.sh
 
       - name: Prepare image metadata
@@ -155,6 +161,12 @@ jobs:
             dangling="$(find /etc -name "*nextdns*" -xtype l)"
             test -z "${dangling}" || { echo "Dangling NextDNS links: ${dangling}" >&2; exit 1; }
           '
+          # Start NextDNS as the shipped unit does and check that it reads
+          # /etc/nextdns.conf. The bash copy named systemd stands in for PID 1,
+          # which NextDNS uses to pick its config file.
+          podman run -i --rm --network=none --entrypoint /usr/bin/sh "${LOCAL_IMAGE}" \
+            -c 'cp /usr/bin/bash /tmp/systemd && exec /tmp/systemd -s' \
+            < tests/nextdns-service.sh
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -174,13 +186,17 @@ jobs:
           set -euo pipefail
           for tag in "${ROLLBACK_TAG}" "${DATE_TAG}" latest; do
             podman tag "${LOCAL_IMAGE}" "${IMAGE}:${tag}"
-            if [[ "${tag}" == "${ROLLBACK_TAG}" ]]; then
-              podman push --digestfile image-digest "${IMAGE}:${tag}"
-            else
-              podman push "${IMAGE}:${tag}"
+            podman push --digestfile "digest-${tag}" "${IMAGE}:${tag}"
+          done
+          digest="$(<"digest-${ROLLBACK_TAG}")"
+          # The attestation covers this digest, so the rolling tags must name it.
+          for tag in "${DATE_TAG}" latest; do
+            tag_digest="$(<"digest-${tag}")"
+            if [[ "${tag_digest}" != "${digest}" ]]; then
+              echo "${IMAGE}:${tag} is ${tag_digest}, not the attested ${digest}" >&2
+              exit 1
             fi
           done
-          digest="$(<image-digest)"
           echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
           {
             echo "### Published image"
