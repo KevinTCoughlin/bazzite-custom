@@ -1,8 +1,8 @@
 FROM ghcr.io/ublue-os/bazzite-dx:stable@sha256:967ae94875172cbdb21b17f85142713dce383b19038147ea1a1effcf940df6f6
 
 ARG IMAGE_REVISION=unknown
-ARG NEXTDNS_VERSION=1.47.3
-ARG NEXTDNS_SHA256=557e0450c3e6aacb2c6fc62ad7b64f336a6adf0c5e3ea04d1952c13b54299098
+ARG NEXTDNS_VERSION=1.50.2
+ARG NEXTDNS_SHA256=502a5969d730aff4f69586ca5a5be3600459684c326d042e8180b065ba22e2f5
 # Optional exact WezTerm nightly pin, e.g. 20260815_143815_9c04f79f. The COPR
 # nightly repository only keeps recent builds, so a pin ages out and must be
 # refreshed; leave it empty to layer the newest published nightly.

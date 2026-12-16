@@ -1,0 +1,49 @@
+name: Check NextDNS pin
+
+# Dependabot cannot track the NextDNS ARGs in the Containerfile. Every Monday
+# this fails when a newer NextDNS release is out, and prints the ARG lines to
+# use, so the failed run notifies the owner. Pull requests that touch the pin
+# check that its SHA-256 matches the release checksums and only warn when it is
+# behind, so a new upstream release never blocks unrelated changes.
+
+on:
+  pull_request:
+    paths:
+      - Containerfile
+      - tests/nextdns-pin.sh
+      - .github/workflows/nextdns-pin.yml
+  schedule:
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: nextdns-pin-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check NextDNS pin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out repository without credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare the pin with the latest NextDNS release
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${EVENT_NAME}" == pull_request ]]; then
+            ./tests/nextdns-pin.sh
+          else
+            ./tests/nextdns-pin.sh --fail-if-behind
+          fi

@@ -17,7 +17,11 @@ packages, runtimes, and Flatpaks remain outside this repository.
 
 - The Bazzite base is pinned by digest. Dependabot proposes weekly digest updates.
 - GitHub Actions are pinned to commit SHAs and updated by Dependabot.
-- The unsigned NextDNS RPM is pinned by version and SHA-256.
+- The unsigned NextDNS RPM is pinned by version and SHA-256. Dependabot cannot
+  update those ARGs, so a weekly read-only workflow checks the pin against the
+  release's `checksums.txt` and fails when a newer release is out, printing the
+  ARG lines to use. Run `GH_TOKEN="$(gh auth token)" ./tests/nextdns-pin.sh`
+  for the same check locally.
 - WezTerm comes from the upstream nightly COPR, whose signing key is vendored and
   checked by fingerprint. That repository only keeps recent builds, so the image
   layers the newest published nightly by default. Pass
@@ -124,5 +128,7 @@ configuration of a running service, apply it with
 | `systemd/nextdns.service` | Deterministic NextDNS service integration |
 | `tests/validate.sh` | Fast supply-chain and workflow policy checks |
 | `tests/nextdns-service.sh` | Image test: the NextDNS unit reads its config |
+| `tests/nextdns-pin.sh` | NextDNS pin check against upstream release checksums |
 | `.github/workflows/build.yml` | Build, test, publish, and attest workflow |
+| `.github/workflows/nextdns-pin.yml` | Weekly check that the NextDNS pin is current |
 | `.github/dependabot.yml` | Automated base-image and Actions update proposals |
