@@ -119,15 +119,47 @@ if grep -Ev "${pinned_uses}" <<< "${uses_lines}" | grep .; then
   fail "GitHub Actions must be pinned to immutable commit SHAs"
 fi
 
-if grep -REn '^[[:space:]]*(pull_request_target|workflow_run):' .github/workflows; then
+shopt -s nullglob
+workflow_files=(.github/workflows/*.yml .github/workflows/*.yaml)
+shopt -u nullglob
+
+privileged_triggers=""
+if [[ "${#workflow_files[@]}" -gt 0 ]]; then
+  privileged_triggers="$(
+    awk '
+      function has_privileged(text) {
+        return text ~ /(^|[^A-Za-z0-9_-])(pull_request_target|workflow_run)([^A-Za-z0-9_-]|$)/
+      }
+      FNR == 1 { in_on = 0 }
+      {
+        line = $0
+        sub(/(^|[[:space:]])#.*$/, "", line)
+      }
+      line ~ /^[[:space:]]*$/ { next }
+      line ~ /^[\047"]?on[\047"]?[[:space:]]*:/ {
+        in_on = 1
+        rest = line
+        sub(/^[\047"]?on[\047"]?[[:space:]]*:/, "", rest)
+        if (has_privileged(rest)) { print FILENAME ":" FNR ": " $0 }
+        next
+      }
+      in_on {
+        if (line ~ /^[^[:space:]-]/) {
+          in_on = 0
+          next
+        }
+        if (has_privileged(line)) { print FILENAME ":" FNR ": " $0 }
+      }
+    ' "${workflow_files[@]}"
+  )"
+fi
+if [[ -n "${privileged_triggers}" ]]; then
+  echo "${privileged_triggers}" >&2
   fail "workflows must not run privileged on pull_request_target or workflow_run"
 fi
 
 # Expressions expand before the shell parses a run: script, so untrusted values
 # such as branch names or PR titles must reach scripts through env: instead.
-shopt -s nullglob
-workflow_files=(.github/workflows/*.yml .github/workflows/*.yaml)
-shopt -u nullglob
 run_expressions=""
 if [[ "${#workflow_files[@]}" -gt 0 ]]; then
   run_expressions="$(
