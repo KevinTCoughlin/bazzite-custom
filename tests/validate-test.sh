@@ -92,4 +92,101 @@ fi
 grep -Fq 'repos/a-missing-gpg.repo: [missing-gpg]: no gpgcheck=1' <<< "${output}" \
   || fail "expected repos/a-missing-gpg.repo in error output, got: ${output}"
 
+# 4. Multi-URL gpgkey= with a trailing unvendored URL must fail validation.
+fixture_multi_key="${tmpdir}/multi-key"
+make_fixture "${fixture_multi_key}"
+cat > "${fixture_multi_key}/repos/extra-key.repo" <<'EOF'
+[extra-key]
+name=Extra unvendored key
+baseurl=https://example.invalid/repo
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-wezterm-nightly https://evil.invalid/key.gpg
+EOF
+
+if output="$("${fixture_multi_key}/tests/validate.sh" 2>&1)"; then
+  echo "${output}" >&2
+  fail "multi-URL gpgkey with remote URL should fail validation"
+fi
+grep -Fq 'key not vendored' <<< "${output}" \
+  || fail "expected unvendored key failure for multi-URL gpgkey, got: ${output}"
+
+# 4b. Continuation-line unvendored gpgkey URL must also fail validation.
+fixture_cont_key="${tmpdir}/cont-key"
+make_fixture "${fixture_cont_key}"
+cat > "${fixture_cont_key}/repos/cont-key.repo" <<'EOF'
+[cont-key]
+name=Continuation unvendored key
+baseurl=https://example.invalid/repo
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-wezterm-nightly
+       https://evil.invalid/key.gpg
+EOF
+
+if output="$("${fixture_cont_key}/tests/validate.sh" 2>&1)"; then
+  echo "${output}" >&2
+  fail "continuation-line unvendored gpgkey should fail validation"
+fi
+grep -Fq 'key not vendored' <<< "${output}" \
+  || fail "expected unvendored key failure for continuation gpgkey, got: ${output}"
+
+# 5. Path traversal in gpgkey= must fail validation.
+fixture_traversal="${tmpdir}/traversal"
+make_fixture "${fixture_traversal}"
+cat > "${fixture_traversal}/repos/traversal.repo" <<'EOF'
+[traversal]
+name=Traversal key
+baseurl=https://example.invalid/repo
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/../../tmp/untrusted.key
+EOF
+
+if output="$("${fixture_traversal}/tests/validate.sh" 2>&1)"; then
+  echo "${output}" >&2
+  fail "gpgkey path traversal should fail validation"
+fi
+grep -Fq 'key not vendored' <<< "${output}" \
+  || fail "expected unvendored key failure for traversal gpgkey, got: ${output}"
+
+# 6. A repo section with gpgcheck=1 but no gpgkey= must fail validation.
+fixture_nokey="${tmpdir}/no-key"
+make_fixture "${fixture_nokey}"
+cat > "${fixture_nokey}/repos/no-key.repo" <<'EOF'
+[no-key]
+name=Missing gpgkey
+baseurl=https://example.invalid/repo
+gpgcheck=1
+EOF
+
+if output="$("${fixture_nokey}/tests/validate.sh" 2>&1)"; then
+  echo "${output}" >&2
+  fail "repo section without gpgkey= should fail validation"
+fi
+grep -Fq 'repos/no-key.repo: [no-key]: no vendored gpgkey' <<< "${output}" \
+  || fail "expected missing gpgkey error, got: ${output}"
+
+# 7. Unsafe run: expression interpolation in a .yaml workflow must fail validation.
+fixture_yaml="${tmpdir}/yaml-workflow"
+make_fixture "${fixture_yaml}"
+cat > "${fixture_yaml}/.github/workflows/interp.yaml" <<'EOF'
+name: Interpolated run expression in yaml
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Unsafe run interpolation
+        run: |
+          echo "${{ github.event_name }}"
+EOF
+
+if output="$("${fixture_yaml}/tests/validate.sh" 2>&1)"; then
+  echo "${output}" >&2
+  fail "expression inside run: block in .yaml workflow should fail validation"
+fi
+grep -Fq 'run: scripts must read expressions from env:' <<< "${output}" \
+  || fail "expected run: interpolation failure for .yaml workflow, got: ${output}"
+
 echo "validate.sh regression tests passed"

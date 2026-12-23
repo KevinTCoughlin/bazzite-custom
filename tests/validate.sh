@@ -31,24 +31,49 @@ grep -Fxq 'gpgcheck=1' repos/wezterm-nightly.repo \
 grep -Fxq 'gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-wezterm-nightly' repos/wezterm-nightly.repo \
   || fail "the WezTerm key must be vendored"
 
-# Every section of every repo file sets gpgcheck=1 and nothing else. dnf reads
-# keys case-insensitively and accepts False, no and off as well as 0.
+# Every section of every repo file sets gpgcheck=1 and vendored gpgkey URLs only.
+# dnf reads keys case-insensitively and accepts False, no and off as well as 0,
+# and allows multiple space/comma-separated or continuation-line gpgkey URLs.
 repo_gpg_problems="$(
   awk '
     function finish(file) {
       if (section != "" && !checked) { print file ": " section ": no gpgcheck=1" }
+      if (section != "" && !has_key) { print file ": " section ": no vendored gpgkey" }
     }
-    FNR == 1 { finish(prev_file); prev_file = FILENAME; section = ""; checked = 0 }
-    /^[[:space:]]*\[/ { finish(FILENAME); section = $0; checked = 0; next }
+    function check_keys(file, lineno, val, raw,    n, i, urls, u, ok) {
+      n = split(val, urls, /[[:space:],]+/)
+      ok = 0
+      for (i = 1; i <= n; i++) {
+        u = urls[i]
+        if (u == "") { continue }
+        if (u ~ /^file:\/\/\/etc\/pki\/rpm-gpg\/[^[:space:]]+$/ && u !~ /(^|\/)\.\.(\/|$)/) {
+          ok = 1
+        } else {
+          print file ":" lineno ": key not vendored: " raw
+        }
+      }
+      if (ok) { has_key = 1 }
+    }
+    FNR == 1 { finish(prev_file); prev_file = FILENAME; section = ""; checked = 0; has_key = 0; in_gpgkey = 0 }
+    /^[[:space:]]*\[/ { finish(FILENAME); section = $0; checked = 0; has_key = 0; in_gpgkey = 0; next }
+    /^[[:space:]]*(#|$)/ { next }
+    in_gpgkey && /^[[:space:]]+/ && $0 !~ /^[[:space:]]*[A-Za-z0-9_.-]+[[:space:]]*=/ {
+      check_keys(FILENAME, FNR, $0, $0)
+      next
+    }
     {
+      in_gpgkey = 0
       line = tolower($0)
       gsub(/[[:space:]]/, "", line)
     }
     line ~ /^gpgcheck=/ {
       if (line == "gpgcheck=1") { checked = 1 } else { print FILENAME ":" FNR ": " $0 }
     }
-    line ~ /^gpgkey=/ && line !~ /^gpgkey=file:\/\/\/etc\/pki\/rpm-gpg\// {
-      print FILENAME ":" FNR ": key not vendored: " $0
+    $0 ~ /^[[:space:]]*[Gg][Pp][Gg][Kk][Ee][Yy][[:space:]]*=/ {
+      val = $0
+      sub(/^[[:space:]]*[Gg][Pp][Gg][Kk][Ee][Yy][[:space:]]*=/, "", val)
+      in_gpgkey = 1
+      check_keys(FILENAME, FNR, val, $0)
     }
     END { finish(prev_file) }
   ' repos/*.repo
@@ -81,26 +106,35 @@ fi
 
 # Expressions expand before the shell parses a run: script, so untrusted values
 # such as branch names or PR titles must reach scripts through env: instead.
-run_expressions="$(
-  awk '
-    FNR == 1 { in_run = 0 }
-    in_run {
-      if ($0 ~ /^[[:space:]]*$/) { next }
-      match($0, /^[[:space:]]*/)
-      if (RLENGTH > run_indent) {
-        if (index($0, "${{") > 0) { print FILENAME ":" FNR ": " $0 }
-        next
+workflow_files=()
+for workflow in .github/workflows/*.yml .github/workflows/*.yaml; do
+  if [[ -f "${workflow}" ]]; then
+    workflow_files+=("${workflow}")
+  fi
+done
+run_expressions=""
+if [[ "${#workflow_files[@]}" -gt 0 ]]; then
+  run_expressions="$(
+    awk '
+      FNR == 1 { in_run = 0 }
+      in_run {
+        if ($0 ~ /^[[:space:]]*$/) { next }
+        match($0, /^[[:space:]]*/)
+        if (RLENGTH > run_indent) {
+          if (index($0, "${{") > 0) { print FILENAME ":" FNR ": " $0 }
+          next
+        }
+        in_run = 0
       }
-      in_run = 0
-    }
-    /^[[:space:]]*(-[[:space:]]+)?run:/ {
-      match($0, /^[[:space:]]*(-[[:space:]]+)?/)
-      run_indent = RLENGTH
-      in_run = 1
-      if (index($0, "${{") > 0) { print FILENAME ":" FNR ": " $0 }
-    }
-  ' .github/workflows/*.yml
-)"
+      /^[[:space:]]*(-[[:space:]]+)?run:/ {
+        match($0, /^[[:space:]]*(-[[:space:]]+)?/)
+        run_indent = RLENGTH
+        in_run = 1
+        if (index($0, "${{") > 0) { print FILENAME ":" FNR ": " $0 }
+      }
+    ' "${workflow_files[@]}"
+  )"
+fi
 if [[ -n "${run_expressions}" ]]; then
   echo "${run_expressions}" >&2
   fail "run: scripts must read expressions from env: rather than interpolate them"
