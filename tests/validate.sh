@@ -35,11 +35,11 @@ grep -Fxq 'gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-wezterm-nightly' repos/wez
 # keys case-insensitively and accepts False, no and off as well as 0.
 repo_gpg_problems="$(
   awk '
-    function finish() {
-      if (section != "" && !checked) { print FILENAME ": " section ": no gpgcheck=1" }
+    function finish(file) {
+      if (section != "" && !checked) { print file ": " section ": no gpgcheck=1" }
     }
-    FNR == 1 { finish(); section = ""; checked = 0 }
-    /^[[:space:]]*\[/ { finish(); section = $0; checked = 0; next }
+    FNR == 1 { finish(prev_file); prev_file = FILENAME; section = ""; checked = 0 }
+    /^[[:space:]]*\[/ { finish(FILENAME); section = $0; checked = 0; next }
     {
       line = tolower($0)
       gsub(/[[:space:]]/, "", line)
@@ -50,7 +50,7 @@ repo_gpg_problems="$(
     line ~ /^gpgkey=/ && line !~ /^gpgkey=file:\/\/\/etc\/pki\/rpm-gpg\// {
       print FILENAME ":" FNR ": key not vendored: " $0
     }
-    END { finish() }
+    END { finish(prev_file) }
   ' repos/*.repo
 )"
 if [[ -n "${repo_gpg_problems}" ]]; then
@@ -83,6 +83,7 @@ fi
 # such as branch names or PR titles must reach scripts through env: instead.
 run_expressions="$(
   awk '
+    FNR == 1 { in_run = 0 }
     in_run {
       if ($0 ~ /^[[:space:]]*$/) { next }
       match($0, /^[[:space:]]*/)
@@ -94,7 +95,7 @@ run_expressions="$(
     }
     /^[[:space:]]*(-[[:space:]]+)?run:/ {
       match($0, /^[[:space:]]*(-[[:space:]]+)?/)
-      run_indent = RLENGTH - 1
+      run_indent = RLENGTH
       in_run = 1
       if (index($0, "${{") > 0) { print FILENAME ":" FNR ": " $0 }
     }
