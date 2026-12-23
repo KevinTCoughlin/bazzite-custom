@@ -189,4 +189,61 @@ fi
 grep -Fq 'run: scripts must read expressions from env:' <<< "${output}" \
   || fail "expected run: interpolation failure for .yaml workflow, got: ${output}"
 
+# 8. Privileged triggers (pull_request_target / workflow_run) must be caught in
+# scalar, flow-sequence, flow-mapping, block-sequence, and quoted-key forms.
+check_privileged_trigger() {
+  local case_name="$1"
+  local trigger_yaml="$2"
+  local fixture_priv="${tmpdir}/priv-${case_name}"
+  local out
+  make_fixture "${fixture_priv}"
+  cat > "${fixture_priv}/.github/workflows/priv.yml" <<EOF
+name: Privileged trigger (${case_name})
+
+${trigger_yaml}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "ok"
+EOF
+  if out="$("${fixture_priv}/tests/validate.sh" 2>&1)"; then
+    echo "${out}" >&2
+    fail "privileged trigger form '${case_name}' should fail validation"
+  fi
+  grep -Fq 'workflows must not run privileged on pull_request_target or workflow_run' <<< "${out}" \
+    || fail "expected privileged trigger failure for '${case_name}', got: ${out}"
+}
+
+check_privileged_trigger "scalar" "on: pull_request_target"
+check_privileged_trigger "flow-list" "on: [push, workflow_run]"
+check_privileged_trigger "flow-map" "on: { pull_request_target: {} }"
+check_privileged_trigger "quoted-key" $'on:\n  "pull_request_target":'
+check_privileged_trigger "block-seq" $'on:\n  - push\n  - workflow_run'
+check_privileged_trigger "zero-indent-seq" $'on:\n- pull_request_target'
+
+# 9. Comments or job expressions mentioning pull_request_target must not false-positive.
+fixture_priv_comment="${tmpdir}/priv-comment"
+make_fixture "${fixture_priv_comment}"
+cat > "${fixture_priv_comment}/.github/workflows/comment.yml" <<'EOF'
+name: Mentioning privileged triggers safely
+
+# Never use pull_request_target or workflow_run here.
+on:
+  pull_request: # not pull_request_target
+
+jobs:
+  check:
+    if: github.event_name != 'pull_request_target'
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "ok"
+EOF
+
+if ! output="$("${fixture_priv_comment}/tests/validate.sh" 2>&1)"; then
+  echo "${output}" >&2
+  fail "comments and job if: referencing pull_request_target should pass validation"
+fi
+
 echo "validate.sh regression tests passed"
