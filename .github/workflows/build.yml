@@ -36,6 +36,7 @@ jobs:
         run: |
           shellcheck --enable=all tests/*.sh
           ./tests/validate.sh
+          ./tests/validate-test.sh
 
       - name: Prepare image metadata
         id: metadata
@@ -110,6 +111,7 @@ jobs:
         run: |
           shellcheck --enable=all tests/*.sh
           ./tests/validate.sh
+          ./tests/validate-test.sh
 
       - name: Prepare image metadata
         id: metadata

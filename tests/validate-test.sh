@@ -92,4 +92,108 @@ fi
 grep -Fq 'repos/a-missing-gpg.repo: [missing-gpg]: no gpgcheck=1' <<< "${output}" \
   || fail "expected repos/a-missing-gpg.repo in error output, got: ${output}"
 
+# 4. Multi-URL, comma-separated, continuation-line, traversal, and missing gpgkey= must fail.
+for case_name in space comma continuation traversal missing; do
+  fixture_key="${tmpdir}/gpgkey-${case_name}"
+  make_fixture "${fixture_key}"
+  case "${case_name}" in
+    space)
+      cat > "${fixture_key}/repos/extra.repo" <<'EOF'
+[extra]
+name=Extra
+baseurl=https://example.invalid/repo
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-wezterm-nightly https://evil.invalid/key.asc
+EOF
+      ;;
+    comma)
+      cat > "${fixture_key}/repos/extra.repo" <<'EOF'
+[extra]
+name=Extra
+baseurl=https://example.invalid/repo
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-wezterm-nightly,https://evil.invalid/key.asc
+EOF
+      ;;
+    continuation)
+      cat > "${fixture_key}/repos/extra.repo" <<'EOF'
+[extra]
+name=Extra
+baseurl=https://example.invalid/repo
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-wezterm-nightly
+  https://evil.invalid/key.asc
+EOF
+      ;;
+    traversal)
+      cat > "${fixture_key}/repos/extra.repo" <<'EOF'
+[extra]
+name=Extra
+baseurl=https://example.invalid/repo
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/../evil.key
+EOF
+      ;;
+    missing)
+      cat > "${fixture_key}/repos/extra.repo" <<'EOF'
+[extra]
+name=Extra
+baseurl=https://example.invalid/repo
+gpgcheck=1
+EOF
+      ;;
+    *)
+      fail "unexpected case ${case_name}"
+      ;;
+  esac
+  if output="$("${fixture_key}/tests/validate.sh" 2>&1)"; then
+    echo "${output}" >&2
+    fail "gpgkey case '${case_name}' should fail validation"
+  fi
+  grep -Fq 'every repository must keep gpgcheck=1 and a vendored key' <<< "${output}" \
+    || fail "expected vendored-key failure for '${case_name}', got: ${output}"
+done
+
+# 5. Expression interpolation inside a .yaml workflow file must fail validation.
+fixture_yaml="${tmpdir}/interp-yaml"
+make_fixture "${fixture_yaml}"
+cat > "${fixture_yaml}/.github/workflows/interp.yaml" <<'EOF'
+name: Interpolated run expression in yaml
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Unsafe run interpolation
+        run: |
+          echo "${{ github.event_name }}"
+EOF
+
+if output="$("${fixture_yaml}/tests/validate.sh" 2>&1)"; then
+  echo "${output}" >&2
+  fail "expression inside .yaml run: block should fail validation"
+fi
+grep -Fq 'run: scripts must read expressions from env:' <<< "${output}" \
+  || fail "expected run: interpolation failure for .yaml, got: ${output}"
+
+# 6. Multiple vendored keys (space-separated and continuation line) still pass.
+fixture_multi_ok="${tmpdir}/gpgkey-multi-ok"
+make_fixture "${fixture_multi_ok}"
+cat > "${fixture_multi_ok}/repos/extra.repo" <<'EOF'
+[extra]
+name=Extra
+baseurl=https://example.invalid/repo
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-wezterm-nightly file:///etc/pki/rpm-gpg/RPM-GPG-KEY-extra
+  file:///etc/pki/rpm-gpg/RPM-GPG-KEY-extra-2
+EOF
+
+if ! output="$("${fixture_multi_ok}/tests/validate.sh" 2>&1)"; then
+  echo "${output}" >&2
+  fail "multiple vendored gpgkey entries should pass validation"
+fi
+
 echo "validate.sh regression tests passed"
