@@ -253,4 +253,86 @@ if ! output="$("${fixture_priv_comment}/tests/validate.sh" 2>&1)"; then
   fail "comments and job if: referencing pull_request_target should pass validation"
 fi
 
+# 10. Unpinned uses: must not be bypassed by trailing comments or quoted keys.
+check_unpinned_uses() {
+  local case_name="$1"
+  local uses_line="$2"
+  local fixture_uses="${tmpdir}/uses-${case_name}"
+  local out
+  make_fixture "${fixture_uses}"
+  cat > "${fixture_uses}/.github/workflows/uses.yml" <<EOF
+name: Unpinned uses (${case_name})
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - ${uses_line}
+EOF
+  if out="$("${fixture_uses}/tests/validate.sh" 2>&1)"; then
+    echo "${out}" >&2
+    fail "unpinned uses case '${case_name}' should fail validation"
+  fi
+  grep -Fq 'GitHub Actions must be pinned to immutable commit SHAs' <<< "${out}" \
+    || fail "expected unpinned uses failure for '${case_name}', got: ${out}"
+}
+
+check_unpinned_uses "comment-local" 'uses: actions/checkout@v4 # uses: ./local'
+check_unpinned_uses "comment-sha" 'uses: actions/checkout@v4 # uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+check_unpinned_uses "double-quoted-key" '"uses": actions/checkout@v4'
+check_unpinned_uses "single-quoted-key" "'uses': actions/checkout@v4"
+check_unpinned_uses "space-before-colon" 'uses : actions/checkout@v4'
+
+# 11. Valid pinned uses: forms (quoted, local, docker digest) must pass.
+fixture_pinned_uses="${tmpdir}/uses-valid"
+make_fixture "${fixture_pinned_uses}"
+cat > "${fixture_pinned_uses}/.github/workflows/uses-valid.yml" <<'EOF'
+name: Valid pinned uses
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+      - uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+      - uses: ./local/action
+      - uses: docker://ghcr.io/example/tool@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+EOF
+
+if ! output="$("${fixture_pinned_uses}/tests/validate.sh" 2>&1)"; then
+  echo "${output}" >&2
+  fail "valid pinned uses: forms should pass validation"
+fi
+
+# 12. Quoted run: keys with expression interpolation must fail validation.
+fixture_quoted_run="${tmpdir}/quoted-run"
+make_fixture "${fixture_quoted_run}"
+cat > "${fixture_quoted_run}/.github/workflows/quoted-run.yml" <<'EOF'
+name: Quoted run key
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Quoted run interpolation
+        "run": |
+          echo "${{ github.event_name }}"
+EOF
+
+if output="$("${fixture_quoted_run}/tests/validate.sh" 2>&1)"; then
+  echo "${output}" >&2
+  fail "expression inside quoted run: block should fail validation"
+fi
+grep -Fq 'run: scripts must read expressions from env:' <<< "${output}" \
+  || fail "expected run: interpolation failure for quoted run:, got: ${output}"
+
 echo "validate.sh regression tests passed"
