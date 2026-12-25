@@ -253,15 +253,16 @@ if ! output="$("${fixture_priv_comment}/tests/validate.sh" 2>&1)"; then
   fail "comments and job if: referencing pull_request_target should pass validation"
 fi
 
-# 10. Unpinned uses: must not be bypassed by trailing comments or quoted keys.
+# 10. Unpinned uses: must be caught even with trailing comments, quoted keys,
+# flow-mapping steps, malformed quotes, trailing tokens, or invalid local paths.
 check_unpinned_uses() {
   local case_name="$1"
-  local uses_line="$2"
+  local step_yaml="$2"
   local fixture_uses="${tmpdir}/uses-${case_name}"
   local out
   make_fixture "${fixture_uses}"
-  cat > "${fixture_uses}/.github/workflows/uses.yml" <<EOF
-name: Unpinned uses (${case_name})
+  cat > "${fixture_uses}/.github/workflows/unpinned.yml" <<EOF
+name: Unpinned action (${case_name})
 
 on:
   workflow_dispatch:
@@ -270,27 +271,33 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     steps:
-      - ${uses_line}
+      ${step_yaml}
 EOF
   if out="$("${fixture_uses}/tests/validate.sh" 2>&1)"; then
     echo "${out}" >&2
-    fail "unpinned uses case '${case_name}' should fail validation"
+    fail "unpinned uses form '${case_name}' should fail validation"
   fi
   grep -Fq 'GitHub Actions must be pinned to immutable commit SHAs' <<< "${out}" \
-    || fail "expected unpinned uses failure for '${case_name}', got: ${out}"
+    || fail "expected unpinned action failure for '${case_name}', got: ${out}"
 }
 
-check_unpinned_uses "comment-local" 'uses: actions/checkout@v4 # uses: ./local'
-check_unpinned_uses "comment-sha" 'uses: actions/checkout@v4 # uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-check_unpinned_uses "double-quoted-key" '"uses": actions/checkout@v4'
-check_unpinned_uses "single-quoted-key" "'uses': actions/checkout@v4"
-check_unpinned_uses "space-before-colon" 'uses : actions/checkout@v4'
+check_unpinned_uses "comment-local" "- uses: actions/checkout@v4 # uses: ./local"
+check_unpinned_uses "comment-sha" "- uses: actions/checkout@v4 # uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+check_unpinned_uses "double-quoted-key" '- "uses": actions/checkout@v4'
+check_unpinned_uses "single-quoted-key" "- 'uses': actions/checkout@v4"
+check_unpinned_uses "space-before-colon" "- uses : actions/checkout@v4"
+check_unpinned_uses "flow-map" "- { uses: actions/checkout@v4 }"
+check_unpinned_uses "bare-local" "- uses: ./"
+check_unpinned_uses "local-traversal" "- uses: ./../outside"
+check_unpinned_uses "mismatched-quote" '- uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+check_unpinned_uses "trailing-garbage" "- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 extra"
 
-# 11. Valid pinned uses: forms (quoted, local, docker digest) must pass.
+# 11. Valid pinned uses: forms (quoted SHA, local action, digest-pinned docker,
+# flow mapping) must pass validation.
 fixture_pinned_uses="${tmpdir}/uses-valid"
 make_fixture "${fixture_pinned_uses}"
-cat > "${fixture_pinned_uses}/.github/workflows/uses-valid.yml" <<'EOF'
-name: Valid pinned uses
+cat > "${fixture_pinned_uses}/.github/workflows/pinned.yml" <<'EOF'
+name: Valid pinned actions
 
 on:
   workflow_dispatch:
@@ -302,12 +309,15 @@ jobs:
       - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
       - uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
       - uses: ./local/action
+      - uses: ./.github/actions/check
       - uses: docker://ghcr.io/example/tool@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      - uses: docker://ghcr.io/example/tool:1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      - { name: Checkout, uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 }
 EOF
 
 if ! output="$("${fixture_pinned_uses}/tests/validate.sh" 2>&1)"; then
   echo "${output}" >&2
-  fail "valid pinned uses: forms should pass validation"
+  fail "valid pinned uses forms should pass validation"
 fi
 
 # 12. Quoted run: keys with expression interpolation must fail validation.
