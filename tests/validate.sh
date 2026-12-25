@@ -122,36 +122,55 @@ unpinned_uses=""
 if [[ "${#workflow_files[@]}" -gt 0 ]]; then
   unpinned_uses="$(
     awk '
-      function is_pinned(val,    pos, left, ref, digest) {
-        if (val ~ /^\.\/[^[:space:]]+$/) {
-          return 1
-        }
-        if (val ~ /^docker:\/\/[^[:space:]]+@sha256:[0-9a-f]+$/) {
-          pos = index(val, "@sha256:")
-          digest = substr(val, pos + 8)
-          return length(digest) == 64 && digest ~ /^[0-9a-f]+$/
-        }
-        pos = index(val, "@")
-        if (pos > 1) {
-          left = substr(val, 1, pos - 1)
-          ref = substr(val, pos + 1)
-          if (left !~ /[[:space:]@\047"]/ && length(ref) == 40 && ref ~ /^[0-9a-f]+$/) {
-            return 1
-          }
-        }
-        return 0
+      function is_hex(s, n) {
+        return length(s) == n && s ~ /^[0-9a-f]+$/
       }
-      /^[[:space:]]*(-[[:space:]]+)?("uses"|\047uses\047|uses)[[:space:]]*:/ {
-        val = $0
-        sub(/^[[:space:]]*(-[[:space:]]+)?("uses"|\047uses\047|uses)[[:space:]]*:[[:space:]]*/, "", val)
-        sub(/[[:space:]]+#.*$/, "", val)
-        sub(/[[:space:]]+$/, "", val)
-        if ((substr(val, 1, 1) == "\"" && substr(val, length(val), 1) == "\"" && length(val) >= 2) ||
-            (substr(val, 1, 1) == "\047" && substr(val, length(val), 1) == "\047" && length(val) >= 2)) {
-          val = substr(val, 2, length(val) - 2)
+      function is_pinned(val,    inner, idx, ref, sha) {
+        if (val ~ /^".*"$/) {
+          inner = substr(val, 2, length(val) - 2)
+        } else if (val ~ /^\047.*\047$/) {
+          inner = substr(val, 2, length(val) - 2)
+        } else if (val ~ /^["\047]/ || val ~ /["\047]$/) {
+          return 0
+        } else {
+          inner = val
         }
-        if (!is_pinned(val)) {
-          print FILENAME ":" FNR ": " $0
+        if (inner == "" || inner ~ /[[:space:]"\047]/) { return 0 }
+        if (inner ~ /^\.\//) {
+          return length(inner) > 2 && inner !~ /(^|\/)\.\.(\/|$)/
+        }
+        if (inner ~ /^docker:\/\//) {
+          idx = index(inner, "@sha256:")
+          if (idx <= 10) { return 0 }
+          sha = substr(inner, idx + 8)
+          return is_hex(sha, 64)
+        }
+        idx = index(inner, "@")
+        if (idx <= 1) { return 0 }
+        ref = substr(inner, idx + 1)
+        return is_hex(ref, 40)
+      }
+      {
+        line = $0
+        sub(/(^|[[:space:]])#.*$/, "", line)
+      }
+      line ~ /^[[:space:]]*$/ { next }
+      line ~ /^[[:space:]]*(-[[:space:]]+)?("uses"|\047uses\047|uses)[[:space:]]*:/ {
+        val = line
+        sub(/^[[:space:]]*(-[[:space:]]+)?("uses"|\047uses\047|uses)[[:space:]]*:[[:space:]]*/, "", val)
+        sub(/[[:space:]]+$/, "", val)
+        if (!is_pinned(val)) { print FILENAME ":" FNR ": " $0 }
+        next
+      }
+      index(line, "{") > 0 {
+        rest = line
+        while (match(rest, /[{,][[:space:]]*("uses"|\047uses\047|uses)[[:space:]]*:/)) {
+          rest = substr(rest, RSTART + RLENGTH)
+          sub(/^[[:space:]]*/, "", rest)
+          val = rest
+          sub(/[[:space:]]*[,}].*$/, "", val)
+          sub(/[[:space:]]+$/, "", val)
+          if (!is_pinned(val)) { print FILENAME ":" FNR ": " $0; break }
         }
       }
     ' "${workflow_files[@]}"
