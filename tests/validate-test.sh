@@ -229,6 +229,7 @@ check_privileged_trigger "flow-map" "on: { pull_request_target: {} }"
 check_privileged_trigger "quoted-key" $'on:\n  "pull_request_target":'
 check_privileged_trigger "block-seq" $'on:\n  - push\n  - workflow_run'
 check_privileged_trigger "zero-indent-seq" $'on:\n- pull_request_target'
+check_privileged_trigger "quoted-hash-flow-list" 'on: ["push # note", pull_request_target]'
 
 # 9. Comments or job expressions mentioning pull_request_target must not false-positive.
 fixture_priv_comment="${tmpdir}/priv-comment"
@@ -291,6 +292,7 @@ check_unpinned_uses "bare-local" "- uses: ./"
 check_unpinned_uses "local-traversal" "- uses: ./../outside"
 check_unpinned_uses "mismatched-quote" '- uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
 check_unpinned_uses "trailing-garbage" "- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 extra"
+check_unpinned_uses "flow-map-quoted-hash" '- { name: "issue #1", uses: actions/checkout@v4 }'
 
 # 11. Valid pinned uses: forms (quoted SHA, local action, digest-pinned docker,
 # flow mapping) must pass validation.
@@ -344,5 +346,60 @@ if output="$("${fixture_quoted_run}/tests/validate.sh" 2>&1)"; then
 fi
 grep -Fq 'run: scripts must read expressions from env:' <<< "${output}" \
   || fail "expected run: interpolation failure for quoted run:, got: ${output}"
+
+# 13. Flow-mapping run: steps with expression interpolation must fail validation,
+# even after a quoted '#' or inside a flow sequence, while sibling env: stays valid.
+check_flow_run_expr() {
+  local case_name="$1"
+  local step_yaml="$2"
+  local fixture_flow="${tmpdir}/flow-run-${case_name}"
+  local out
+  make_fixture "${fixture_flow}"
+  cat > "${fixture_flow}/.github/workflows/flow-run.yml" <<EOF
+name: Flow run expression (${case_name})
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      ${step_yaml}
+EOF
+  if out="$("${fixture_flow}/tests/validate.sh" 2>&1)"; then
+    echo "${out}" >&2
+    fail "flow-mapping run: case '${case_name}' should fail validation"
+  fi
+  grep -Fq 'run: scripts must read expressions from env:' <<< "${out}" \
+    || fail "expected run: interpolation failure for '${case_name}', got: ${out}"
+}
+
+check_flow_run_expr "double-quoted" "- { name: Bad, run: \"echo \${{ github.event_name }}\" }"
+check_flow_run_expr "single-quoted" "- { name: Bad, run: 'echo \${{ github.event_name }}' }"
+check_flow_run_expr "quoted-hash" "- { name: \"issue #1\", run: \"echo \${{ github.event_name }}\" }"
+check_flow_run_expr "quoted-key" "- { name: Bad, \"run\": \"echo \${{ github.event_name }}\" }"
+check_flow_run_expr "unquoted" "- { name: Bad, run: echo \${{ github.event_name }} }"
+
+fixture_flow_safe="${tmpdir}/flow-run-safe"
+make_fixture "${fixture_flow_safe}"
+cat > "${fixture_flow_safe}/.github/workflows/flow-run-safe.yml" <<'EOF'
+name: Safe flow run with sibling env
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - { name: Safe, run: 'echo "$E"', env: { E: "${{ github.event_name }}" } }
+      - { name: "note, run: ${{ github.event_name }}", run: 'echo ok' }
+EOF
+
+if ! output="$("${fixture_flow_safe}/tests/validate.sh" 2>&1)"; then
+  echo "${output}" >&2
+  fail "safe flow-mapping run: with sibling env: or quoted name should pass validation"
+fi
 
 echo "validate.sh regression tests passed"
