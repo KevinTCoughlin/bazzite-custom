@@ -150,9 +150,31 @@ if [[ "${#workflow_files[@]}" -gt 0 ]]; then
         ref = substr(inner, idx + 1)
         return is_hex(ref, 40)
       }
+      function strip_comment(s,    i, n, ch, prev, quote) {
+        n = length(s)
+        quote = ""
+        prev = ""
+        for (i = 1; i <= n; i++) {
+          ch = substr(s, i, 1)
+          if (quote == "\047") {
+            if (ch == "\047") {
+              if (substr(s, i + 1, 1) == "\047") { i++; continue }
+              quote = ""
+            }
+          } else if (quote == "\"") {
+            if (ch == "\\") { i++; continue }
+            if (ch == "\"") { quote = "" }
+          } else if (ch == "\047" || ch == "\"") {
+            quote = ch
+          } else if (ch == "#" && (i == 1 || prev ~ /[[:space:]]/)) {
+            return substr(s, 1, i - 1)
+          }
+          prev = ch
+        }
+        return s
+      }
       {
-        line = $0
-        sub(/(^|[[:space:]])#.*$/, "", line)
+        line = strip_comment($0)
       }
       line ~ /^[[:space:]]*$/ { next }
       line ~ /^[[:space:]]*(-[[:space:]]+)?("uses"|\047uses\047|uses)[[:space:]]*:/ {
@@ -188,10 +210,32 @@ if [[ "${#workflow_files[@]}" -gt 0 ]]; then
       function has_privileged(text) {
         return text ~ /(^|[^A-Za-z0-9_-])(pull_request_target|workflow_run)([^A-Za-z0-9_-]|$)/
       }
+      function strip_comment(s,    i, n, ch, prev, quote) {
+        n = length(s)
+        quote = ""
+        prev = ""
+        for (i = 1; i <= n; i++) {
+          ch = substr(s, i, 1)
+          if (quote == "\047") {
+            if (ch == "\047") {
+              if (substr(s, i + 1, 1) == "\047") { i++; continue }
+              quote = ""
+            }
+          } else if (quote == "\"") {
+            if (ch == "\\") { i++; continue }
+            if (ch == "\"") { quote = "" }
+          } else if (ch == "\047" || ch == "\"") {
+            quote = ch
+          } else if (ch == "#" && (i == 1 || prev ~ /[[:space:]]/)) {
+            return substr(s, 1, i - 1)
+          }
+          prev = ch
+        }
+        return s
+      }
       FNR == 1 { in_on = 0 }
       {
-        line = $0
-        sub(/(^|[[:space:]])#.*$/, "", line)
+        line = strip_comment($0)
       }
       line ~ /^[[:space:]]*$/ { next }
       line ~ /^[\047"]?on[\047"]?[[:space:]]*:/ {
@@ -222,6 +266,70 @@ run_expressions=""
 if [[ "${#workflow_files[@]}" -gt 0 ]]; then
   run_expressions="$(
     awk '
+      function flow_run_has_expr(s,    i, n, ch, prev, quote, after, start, next_ch, val, j, c2) {
+        n = length(s)
+        quote = ""
+        prev = ""
+        for (i = 1; i <= n; i++) {
+          ch = substr(s, i, 1)
+          if (quote == "\047") {
+            if (ch == "\047") {
+              if (substr(s, i + 1, 1) == "\047") { i++; continue }
+              quote = ""
+            }
+            prev = ch
+            continue
+          }
+          if (quote == "\"") {
+            if (ch == "\\") { i++; continue }
+            if (ch == "\"") { quote = "" }
+            prev = ch
+            continue
+          }
+          if (ch == "\047" || ch == "\"") {
+            quote = ch
+            prev = ch
+            continue
+          }
+          if (ch == "#" && (i == 1 || prev ~ /[[:space:]]/)) {
+            return 0
+          }
+          if (ch == "{" || ch == ",") {
+            after = substr(s, i + 1)
+            if (match(after, /^[[:space:]]*("run"|\047run\047|run)[[:space:]]*:/)) {
+              start = i + 1 + RLENGTH
+              after = substr(s, start)
+              sub(/^[[:space:]]*/, "", after)
+              next_ch = substr(after, 1, 1)
+              val = ""
+              if (next_ch == "\"" || next_ch == "\047") {
+                val = next_ch
+                for (j = 2; j <= length(after); j++) {
+                  c2 = substr(after, j, 1)
+                  val = val c2
+                  if (next_ch == "\"" && c2 == "\\" && j < length(after)) {
+                    j++
+                    val = val substr(after, j, 1)
+                    continue
+                  }
+                  if (next_ch == "\047" && c2 == "\047" && substr(after, j + 1, 1) == "\047") {
+                    j++
+                    val = val "\047"
+                    continue
+                  }
+                  if (c2 == next_ch) { break }
+                }
+              } else {
+                val = after
+                sub(/[[:space:]]*[,}].*$/, "", val)
+              }
+              if (index(val, "${{") > 0) { return 1 }
+            }
+          }
+          prev = ch
+        }
+        return 0
+      }
       FNR == 1 { in_run = 0 }
       in_run {
         if ($0 ~ /^[[:space:]]*$/) { next }
@@ -237,6 +345,10 @@ if [[ "${#workflow_files[@]}" -gt 0 ]]; then
         run_indent = RLENGTH
         in_run = 1
         if (index($0, "${{") > 0) { print FILENAME ":" FNR ": " $0 }
+        next
+      }
+      index($0, "{") > 0 && flow_run_has_expr($0) {
+        print FILENAME ":" FNR ": " $0
       }
     ' "${workflow_files[@]}"
   )"
